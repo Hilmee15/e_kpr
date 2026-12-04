@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:16
+    container_name: ekpr-db
+    environment:
+      POSTGRES_USER: ekpr
+      POSTGRES_PASSWORD: ekpr
+      POSTGRES_DB: ekpr
+    ports:
+      - "5433:5432"
+    volumes:
+      - ekpr_pgdata:/var/lib/postgresql/data
+volumes:
+  ekpr_pgdata:
