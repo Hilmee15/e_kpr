@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
 
@@ -534,6 +535,92 @@ class IconBadge extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Satu masukan angka bebas dengan judul di kiri atas dan nilai efektif di
+/// kanan atas; hasil mengikuti ketikan tanpa tombol. Dipakai kalkulator dan
+/// cek kelayakan.
+class FieldGroup extends StatelessWidget {
+  const FieldGroup({
+    super.key,
+    required this.title,
+    required this.controller,
+    required this.headerValue,
+    required this.onChanged,
+    this.error,
+    this.prefix,
+    this.suffix,
+    this.decimal = false,
+  });
+
+  final String title;
+  final TextEditingController controller;
+  final String headerValue;
+  final ValueChanged<String> onChanged;
+  final String? error;
+  final String? prefix;
+  final String? suffix;
+  final bool decimal;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Text(
+                  title.toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                    color: Ek.ink2,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                headerValue,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: Ek.pinkInk,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: controller,
+            keyboardType: decimal
+                ? const TextInputType.numberWithOptions(decimal: true)
+                : TextInputType.number,
+            inputFormatters: [
+              decimal
+                  ? FilteringTextInputFormatter.allow(RegExp(r'[0-9,.]'))
+                  : FilteringTextInputFormatter.digitsOnly,
+            ],
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: Ek.ink,
+            ),
+            onChanged: onChanged,
+            decoration: InputDecoration(
+              errorText: error,
+              prefixText: prefix,
+              suffixText: suffix,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

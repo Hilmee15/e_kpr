@@ -1,6 +1,7 @@
 package adminuser
 
 import (
+	"regexp"
 	"strings"
 	"time"
 )
@@ -10,6 +11,8 @@ const (
 	Suspended = "suspended"
 	Banned    = "banned"
 )
+
+var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
 
 type User struct {
 	ID             int64      `json:"id,string"`
@@ -25,6 +28,29 @@ type StatusInput struct {
 	Status string     `json:"status"`
 	Reason string     `json:"reason"`
 	Until  *time.Time `json:"until"` // e.g. "2026-12-31T00:00:00Z"
+}
+
+// EditInput changes a customer's identity fields.
+type EditInput struct {
+	Nama  string `json:"nama"`
+	Email string `json:"email"`
+	Hp    string `json:"hp"`
+}
+
+// Clean trims and checks the identity fields, matching the register rules.
+func (in *EditInput) Clean() string {
+	in.Nama = strings.TrimSpace(in.Nama)
+	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	in.Hp = strings.TrimSpace(in.Hp)
+	switch {
+	case len(in.Nama) < 3 || len(in.Nama) > 100:
+		return "nama minimal 3 dan maksimal 100 karakter"
+	case !emailRe.MatchString(in.Email) || len(in.Email) > 100:
+		return "format email tidak valid"
+	case len(in.Hp) > 20:
+		return "nomor HP maksimal 20 karakter"
+	}
+	return ""
 }
 
 // Clean enforces the rules; now is passed in so the rule is easy to test.

@@ -71,20 +71,6 @@ func RequireAdmin(next http.Handler) http.Handler {
 	}))
 }
 
-// DEV ONLY: reads X-User-ID and X-Role headers. Replace with the real JWT middleware.
-func DevAuth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, err := strconv.ParseInt(r.Header.Get("X-User-ID"), 10, 64); err == nil {
-			role := r.Header.Get("X-Role")
-			if role == "" {
-				role = "user"
-			}
-			r = r.WithContext(WithClaims(r.Context(), Claims{UserID: id, Role: role}))
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 // ---- middleware ----
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +94,7 @@ func CORS(next http.Handler) http.Handler { // needed for Flutter web
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-ID, X-Role")
+		h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

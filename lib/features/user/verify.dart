@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../core/store.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../user/shell.dart';
 
-/// Verifikasi identitas dengan foto e-KTP dan selfie. Berkas disimulasikan:
-/// mengetuk kotaknya sama dengan memilih foto.
+/// Verifikasi identitas dengan foto e-KTP dan selfie, diunggah ke server
+/// untuk diperiksa admin.
 class VerifyScreen extends StatefulWidget {
   const VerifyScreen({super.key, this.firstRun = false});
 
@@ -19,14 +20,14 @@ class VerifyScreen extends StatefulWidget {
 }
 
 class _VerifyScreenState extends State<VerifyScreen> {
-  static const _durasiPilih = Duration(milliseconds: 900);
-
   String? _ktp;
   String? _selfie;
   bool _memilihKtp = false;
   bool _memilihSelfie = false;
+  bool _mengirim = false;
 
-  void _pilih({required bool ktp}) {
+  Future<void> _pilih({required bool ktp}) async {
+    final picker = ImagePicker();
     setState(() {
       if (ktp) {
         _memilihKtp = true;
@@ -34,18 +35,32 @@ class _VerifyScreenState extends State<VerifyScreen> {
         _memilihSelfie = true;
       }
     });
-    Future.delayed(_durasiPilih, () {
+    try {
+      final foto = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        imageQuality: 85,
+      );
       if (!mounted) return;
       setState(() {
         if (ktp) {
-          _ktp = 'ektp.jpg';
+          _ktp = foto?.path;
           _memilihKtp = false;
         } else {
-          _selfie = 'selfie.jpg';
+          _selfie = foto?.path;
           _memilihSelfie = false;
         }
       });
-    });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        if (ktp) {
+          _memilihKtp = false;
+        } else {
+          _memilihSelfie = false;
+        }
+      });
+    }
   }
 
   void _keAplikasi() {
@@ -55,14 +70,26 @@ class _VerifyScreenState extends State<VerifyScreen> {
     );
   }
 
-  void _kirim() {
+  Future<void> _kirim() async {
     if (_ktp == null || _selfie == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Pilih foto e-KTP dan selfie dulu.')),
       );
       return;
     }
-    store.submitVerification();
+    setState(() => _mengirim = true);
+    final error = await store.submitVerification(
+      ktpPath: _ktp!,
+      selfiePath: _selfie!,
+    );
+    if (!mounted) return;
+    setState(() => _mengirim = false);
+    if (error != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
     if (widget.firstRun) {
       _keAplikasi();
     } else {
@@ -112,10 +139,13 @@ class _VerifyScreenState extends State<VerifyScreen> {
             onTap: () => _pilih(ktp: false),
           ),
           const SizedBox(height: 20),
-          BigButton('Kirim untuk verifikasi', onTap: _kirim),
+          BigButton(
+            _mengirim ? 'Mengunggah...' : 'Kirim untuk verifikasi',
+            onTap: _mengirim ? null : _kirim,
+          ),
           const SizedBox(height: 8),
           const Text(
-            'Simulasi: verifikasi disetujui tiga detik setelah dikirim.',
+            'Hasil pemeriksaan admin dikirim ke notifikasi, biasanya 1x24 jam.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 10.5, color: Ek.ink2),
           ),

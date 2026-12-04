@@ -21,6 +21,7 @@ class _StartCaseSheetState extends State<_StartCaseSheet> {
   String _jenis = 'secondary';
   final _alamat = TextEditingController();
   String? _error;
+  bool _memproses = false;
 
   @override
   void dispose() {
@@ -28,7 +29,7 @@ class _StartCaseSheetState extends State<_StartCaseSheet> {
     super.dispose();
   }
 
-  void _mulai() {
+  Future<void> _mulai() async {
     final alamat = _alamat.text.trim();
     if (alamat.length < 5) {
       setState(
@@ -36,7 +37,19 @@ class _StartCaseSheetState extends State<_StartCaseSheet> {
       );
       return;
     }
-    store.startCase(jenis: _jenis, rumah: alamat);
+    setState(() {
+      _error = null;
+      _memproses = true;
+    });
+    final error = await store.startCase(jenis: _jenis, rumah: alamat);
+    if (!mounted) return;
+    if (error != null) {
+      setState(() {
+        _error = error;
+        _memproses = false;
+      });
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text(
@@ -77,7 +90,10 @@ class _StartCaseSheetState extends State<_StartCaseSheet> {
           error: _error,
         ),
         const SizedBox(height: 18),
-        BigButton('Mulai Pengajuan', onTap: _mulai),
+        BigButton(
+          _memproses ? 'Memproses...' : 'Mulai Pengajuan',
+          onTap: _memproses ? null : _mulai,
+        ),
       ],
     );
   }

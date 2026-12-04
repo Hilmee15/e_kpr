@@ -53,6 +53,16 @@ double anuitas(num pokok, double bungaPersen, int tahun) {
 
 String hanyaAngka(String teks) => teks.replaceAll(RegExp(r'\D'), '');
 
+/// Angka dengan pemisah ribuan tanpa awalan, misalnya 750.000.000.
+String ribuan(String digits) {
+  final out = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) out.write('.');
+    out.write(digits[i]);
+  }
+  return out.toString();
+}
+
 String jamStamp(DateTime waktu) {
   final jam = waktu.hour.toString().padLeft(2, '0');
   final menit = waktu.minute.toString().padLeft(2, '0');

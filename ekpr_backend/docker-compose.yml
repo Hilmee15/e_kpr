@@ -10,5 +10,32 @@ services:
       - "5433:5432"
     volumes:
       - ekpr_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ekpr -d ekpr"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build: .
+    container_name: ekpr-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # di dalam jaringan compose, host database adalah nama service "db"
+      DATABASE_URL: postgres://ekpr:ekpr@db:5432/ekpr?sslmode=disable
+      PORT: 8080
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di file .env (salin dari .env.example)}
+      ADMIN_SEED_PASSWORD: ${ADMIN_SEED_PASSWORD:-}
+      DEMO_SEED_PASSWORD: ${DEMO_SEED_PASSWORD:-}
+      RESET_TOKEN_DEV_MODE: ${RESET_TOKEN_DEV_MODE:-false}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ekpr_uploads:/app/uploads
+
 volumes:
   ekpr_pgdata:
+  ekpr_uploads:

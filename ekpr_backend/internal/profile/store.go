@@ -14,17 +14,26 @@ type Store struct{ DB *sql.DB }
 // A user who never saved a profile gets empty strings and zeros.
 func (s *Store) Get(ctx context.Context, userID int64) (Profile, error) {
 	var p Profile
+	var isAdmin bool
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT u.id, u.nama, u.email, u.hp,
 		       COALESCE(p.alamat, ''), COALESCE(p.pekerjaan, ''),
-		       COALESCE(p.penghasilan, 0), COALESCE(p.pengeluaran, 0)
+		       COALESCE(p.penghasilan, 0), COALESCE(p.pengeluaran, 0), u.is_admin
 		FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id
 		WHERE u.id = $1`, userID).
-		Scan(&p.ID, &p.Nama, &p.Email, &p.Hp, &p.Alamat, &p.Pekerjaan, &p.Penghasilan, &p.Pengeluaran)
+		Scan(&p.ID, &p.Nama, &p.Email, &p.Hp, &p.Alamat, &p.Pekerjaan, &p.Penghasilan, &p.Pengeluaran, &isAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, apperr.ErrNotFound
 	}
-	return p, err
+	if err != nil {
+		return p, err
+	}
+	if isAdmin {
+		p.Role = "admin"
+	} else {
+		p.Role = "user"
+	}
+	return p, nil
 }
 
 // Income returns zeros when the user has no profile yet.

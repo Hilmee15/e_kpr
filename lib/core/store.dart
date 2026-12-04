@@ -1,42 +1,32 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 
+import 'api.dart';
+import 'api_client.dart';
 import 'format.dart';
 import 'models.dart';
-
-/// Alasan penolakan yang dipakai simulasi pemeriksaan admin.
-const catatanDitolak =
-    'Halaman 3 tidak terbaca. Foto ulang dengan cahaya cukup dan pastikan '
-    'semua sudut terlihat.';
-
-/// Dokumen yang ditolak satu kali oleh simulasi, agar alur "ditolak lalu
-/// foto ulang" bisa dicoba.
-const _ditolakSekali = {'Slip gaji 3 bulan'};
 
 /// Data proses yang dimiliki satu nasabah.
 class UserSpace {
   KprCase? kprCase;
 
-  /// Checklist dokumen per jenis KPR, dibuat saat jenis itu pertama dibuka.
+  /// Checklist dokumen per jenis KPR. Jenis pengajuan aktif diisi dari server;
+  /// jenis lain berisi template kosong untuk dilihat saja.
   final Map<String, List<DocItem>> dokumen = {};
 
-  final List<NotifItem> notifications = [];
+  List<NotifItem> notifications = [];
 }
 
-/// Seluruh state aplikasi. Satu-satunya akun bawaan adalah admin. Nasabah
-/// mendaftar sendiri, dan setiap nasabah punya UserSpace kosong.
+/// Seluruh state aplikasi. Konten publik diisi dari server saat boot; seed
+/// lokal dipakai sebagai tampilan awal dan fallback saat server tak terjangkau.
 class AppStore extends ChangeNotifier {
   AppStore._() {
-    _seed();
+    _seedKonten();
   }
 
   static final AppStore I = AppStore._();
 
-  /// Kode OTP tunggal untuk semua login. Pengiriman sungguhan belum ada.
-  static const otpDemo = '123456';
+  final api = Api(ApiClient());
 
-  final List<UserProfile> users = [];
   final List<Bank> banks = [];
   final List<NewsItem> news = [];
   final List<Notary> notaries = [];
@@ -44,16 +34,21 @@ class AppStore extends ChangeNotifier {
 
   UserProfile? session;
 
+  /// Status verifikasi identitas user aktif: belum/menunggu/lolos/ditolak.
+  String? verifStatus;
+
   final Map<String, UserSpace> _spaces = {};
-  int _idSeq = 0;
-  int _kasusSeq = 0;
+
+  /// Daftar nasabah untuk admin, hasil [adminRefresh].
+  List<UserProfile> _nasabah = [];
+
+  /// Jumlah pengajuan aktif versi server, untuk kartu dashboard admin.
+  int _pengajuanAktifServer = 0;
 
   UserProfile? get user => session;
   bool get isAdmin => session?.isAdmin ?? false;
-  List<UserProfile> get nasabah => [
-    for (final u in users)
-      if (!u.isAdmin) u,
-  ];
+  List<UserProfile> get nasabah => _nasabah;
+  int get pengajuanAktif => _pengajuanAktifServer;
 
   KprCase? get myCase {
     final u = user;
@@ -71,9 +66,6 @@ class AppStore extends ChangeNotifier {
     return id == null ? null : notaryById(id);
   }
 
-  int get pengajuanAktif =>
-      _spaces.values.where((s) => s.kprCase?.selesai == false).length;
-
   List<NotifItem> get notifications {
     final u = user;
     return u == null ? const [] : (_spaces[u.id]?.notifications ?? const []);
@@ -81,202 +73,209 @@ class AppStore extends ChangeNotifier {
 
   int get unreadCount => notifications.where((n) => !n.dibaca).length;
 
-  String _nextId(String prefix) => '$prefix${++_idSeq}';
-
   UserSpace _spaceOf(UserProfile u) => _spaces.putIfAbsent(u.id, UserSpace.new);
 
-  void _notify(String ownerId, String judul, String isi) {
-    final s = _spaces[ownerId];
-    if (s == null) return;
-    final now = DateTime.now();
-    s.notifications.insert(
-      0,
-      NotifItem(
-        id: _nextId('x'),
-        judul: judul,
-        isi: isi,
-        waktu: '${tanggalSingkat(now)}, ${jamStamp(now)}',
-        dibaca: false,
-      ),
-    );
+  void _sinkronVerifikasi() {
+    final u = user;
+    if (u == null) return;
+    u.verified = verifStatus == 'lolos';
+    u.verifying = verifStatus == 'menunggu';
+  }
+
+  // Boot dan muat ulang
+
+  /// Dipanggil splash: pulihkan sesi dari token tersimpan, lalu tarik data
+  /// server. Kegagalan jaringan tidak menghapus token dan tidak boleh membuat
+  /// aplikasi macet; konten publik jatuh ke seed lokal.
+  Future<void> boot() async {
+    await api.c.loadToken();
+    if (api.c.hasToken) {
+      try {
+        session = await api.profile();
+        _spaceOf(session!);
+        await _muatDataUser();
+      } on ApiError {
+        // token ditolak server: buang supaya pemakai login ulang
+        session = null;
+        await api.c.clearToken();
+      } catch (_) {
+        // server tidak terjangkau: token dan seed lokal tetap dipakai
+      }
+    }
+    try {
+      final home = await api.loadHome();
+      banks
+        ..clear()
+        ..addAll(home.banks);
+      news
+        ..clear()
+        ..addAll(home.news);
+      kamus
+        ..clear()
+        ..addAll(home.kamus);
+    } catch (_) {
+      // offline: seed tetap dipakai
+    }
+    notifyListeners();
+  }
+
+  /// Tarik data milik user yang sedang login: pengajuan, notifikasi,
+  /// verifikasi; ditambah daftar nasabah bila admin.
+  Future<void> _muatDataUser() async {
+    final u = user;
+    if (u == null) return;
+    if (u.isAdmin) {
+      await adminRefresh();
+      return;
+    }
+    try {
+      verifStatus = await api.verificationStatus();
+      _sinkronVerifikasi();
+    } on ApiError {
+      verifStatus = null;
+    }
+    await refreshCase();
+    await loadNotifications();
+  }
+
+  Future<void> refreshCase() async {
+    final u = user;
+    if (u == null || u.isAdmin) return;
+    final hasil = await api.myCase();
+    final space = _spaceOf(u);
+    space.kprCase = hasil?.kasus;
+    if (hasil != null) {
+      space.dokumen[hasil.kasus.jenis] = hasil.dokumen;
+    }
+    notifyListeners();
+  }
+
+  Future<void> loadNotifications() async {
+    final u = user;
+    if (u == null || u.isAdmin) return;
+    try {
+      final space = _spaceOf(u);
+      space.notifications = await api.notifications();
+      notifyListeners();
+    } on ApiError {
+      // biarkan daftar sebelumnya
+    }
   }
 
   // Akun dan masuk
 
-  UserProfile? _cariHp(String hp) {
-    final d = hanyaAngka(hp);
-    if (d.length <= 5) return null;
-    for (final u in users) {
-      if (hanyaAngka(u.hp) == d) return u;
-    }
-    return null;
-  }
-
-  bool isHpRegistered(String hp) => _cariHp(hp) != null;
-
   /// Mengembalikan pesan kesalahan, atau null bila berhasil.
-  String? loginHp(String hp, String code) {
-    if (code != otpDemo) return 'Kode OTP salah. Untuk demo gunakan 123456.';
-    final u = _cariHp(hp);
-    if (u == null) return 'Nomor HP belum terdaftar. Daftar dulu ya.';
-    _bukaSesi(u);
-    return null;
-  }
-
-  String? loginEmail(String email, String password) {
-    final dicari = email.trim().toLowerCase();
-    for (final u in users) {
-      if (u.email.toLowerCase() == dicari && u.password == password) {
-        _bukaSesi(u);
-        return null;
-      }
+  Future<String?> loginEmail(String email, String password) async {
+    try {
+      final r = await api.login(email, password);
+      await api.c.saveToken(r.token);
+      session = r.user;
+      _spaceOf(r.user);
+      await _muatDataUser();
+      notifyListeners();
+      return null;
+    } on ApiError catch (e) {
+      return e.message;
     }
-    return 'Email atau kata sandi salah.';
   }
 
-  void _bukaSesi(UserProfile u) {
-    session = u;
-    _spaceOf(u);
-    notifyListeners();
-  }
-
-  /// Mendaftarkan nasabah baru. Format isian divalidasi layar; di sini hanya
-  /// dicek keunikan email dan nomor HP.
-  String? register({
+  /// Mendaftarkan nasabah baru. Mengembalikan pesan kesalahan, atau null.
+  Future<String?> register({
     required String nama,
     required String email,
     required String hp,
     required String password,
-  }) {
-    final emailBersih = email.trim();
-    final d = hanyaAngka(hp);
-    for (final u in users) {
-      if (u.email.toLowerCase() == emailBersih.toLowerCase()) {
-        return 'Email ini sudah terdaftar.';
-      }
-      if (hanyaAngka(u.hp) == d) return 'Nomor HP ini sudah terdaftar.';
+  }) async {
+    try {
+      final r = await api.register(
+        nama: nama,
+        email: email,
+        hp: hp,
+        password: password,
+      );
+      await api.c.saveToken(r.token);
+      session = r.user;
+      _spaceOf(r.user);
+      await _muatDataUser();
+      notifyListeners();
+      return null;
+    } on ApiError catch (e) {
+      return e.message;
     }
-    final u = UserProfile(
-      id: _nextId('u'),
-      nama: nama.trim(),
-      email: emailBersih,
-      hp: hp.trim(),
-      password: password,
-    );
-    users.add(u);
-    _spaces[u.id] = UserSpace();
-    _notify(
-      u.id,
-      'Selamat datang di E-KPR',
-      'Verifikasi identitas dengan e-KTP dan selfie untuk mulai mengajukan KPR.',
-    );
-    _bukaSesi(u);
-    return null;
   }
 
-  String? resetPassword({
-    required String hp,
-    required String code,
-    required String baru,
-  }) {
-    final u = _cariHp(hp);
-    if (u == null) return 'Nomor HP tidak ditemukan.';
-    if (code != otpDemo) return 'Kode OTP salah. Untuk demo gunakan 123456.';
-    if (baru.length < 6) return 'Kata sandi minimal 6 karakter.';
-    u.password = baru;
-    return null;
+  /// Minta token reset sandi. Mode dev server mengembalikan token langsung.
+  Future<String?> requestReset(String email) async {
+    try {
+      return await api.requestReset(email);
+    } on ApiError catch (e) {
+      return e.message;
+    }
+  }
+
+  /// Simpan sandi baru memakai token reset.
+  Future<String?> resetPassword({required String token, required String baru}) async {
+    try {
+      await api.resetPassword(token, baru);
+      return null;
+    } on ApiError catch (e) {
+      return e.message;
+    }
   }
 
   void logout() {
     session = null;
+    verifStatus = null;
+    _nasabah = [];
+    _pengajuanAktifServer = 0;
+    api.c.clearToken();
     notifyListeners();
   }
 
-  /// Simulasi: admin menyetujui verifikasi tiga detik setelah dikirim.
-  void submitVerification() {
+  // Verifikasi identitas
+
+  /// Unggah foto KTP dan selfie untuk diverifikasi admin.
+  Future<String?> submitVerification({
+    required String ktpPath,
+    required String selfiePath,
+  }) async {
     final u = user;
-    if (u == null || u.verified || u.verifying) return;
-    u.verifying = true;
-    _notify(
-      u.id,
-      'Verifikasi identitas dikirim',
-      'Admin sedang memeriksa foto e-KTP dan selfie-mu.',
-    );
-    notifyListeners();
-    Timer(const Duration(seconds: 3), () {
-      u.verifying = false;
-      u.verified = true;
-      _notify(
-        u.id,
-        'Identitas terverifikasi',
-        'Akunmu kini berstatus terverifikasi e-KTP.',
-      );
+    if (u == null) return 'harus login dulu';
+    try {
+      await api.submitVerification(ktpPath: ktpPath, selfiePath: selfiePath);
+      verifStatus = 'menunggu';
+      _sinkronVerifikasi();
       notifyListeners();
-    });
+      return null;
+    } on ApiError catch (e) {
+      return e.message;
+    }
   }
 
   // Pengajuan
 
-  void startCase({required String jenis, required String rumah}) {
+  Future<String?> startCase({required String jenis, required String rumah}) async {
     final u = user;
-    if (u == null || u.isAdmin) return;
-    final now = DateTime.now();
-    _kasusSeq += 1;
-    final ref =
-        'KPR-${now.year % 100}${now.month.toString().padLeft(2, '0')}-'
-        '${_kasusSeq.toString().padLeft(4, '0')}';
-    final c = KprCase(
-      ownerId: u.id,
-      ref: ref,
-      jenis: jenis,
-      rumah: rumah.trim(),
-      notaryId: null,
-      mulai: tanggalPanjang(now),
-      stageIndex: 0,
-      stages: [
-        for (final (nama, keterangan) in tahapanPengajuan)
-          Stage(nama: nama, keterangan: keterangan),
-      ],
-    );
-    _spaceOf(u).kprCase = c;
-    _notify(
-      u.id,
-      'Pengajuan dibuat',
-      'Pengajuan $ref masuk tahap verifikasi dokumen.',
-    );
-    notifyListeners();
+    if (u == null || u.isAdmin) return null;
+    try {
+      await api.startCase(jenis: jenis, rumah: rumah);
+      await refreshCase();
+      await loadNotifications();
+      return null;
+    } on ApiError catch (e) {
+      return e.message;
+    }
   }
 
-  /// Melanjutkan ke tahap berikutnya. Mengembalikan false bila sudah selesai.
-  bool advanceStage() {
-    final u = user;
-    final c = activeCase;
-    if (u == null || c == null) return false;
-    final selesai = c.stages[c.stageIndex];
-    selesai.tanggal = tanggalSingkat(DateTime.now());
-    c.stageIndex += 1;
-    final berikut = c.tahapBerjalan;
-    _notify(
-      u.id,
-      berikut == null ? 'Pengajuan selesai' : 'Tahap selesai: ${selesai.nama}',
-      berikut == null
-          ? 'Balik nama sertifikat selesai. Selamat menempati rumah baru!'
-          : 'Lanjut ke: ${berikut.nama}.',
-    );
-    notifyListeners();
-    return true;
-  }
+  /// Tarik status pengajuan terbaru dari server. Dipakai tombol perbarui di
+  /// tab Status; tahapan hanya bergerak lewat keputusan admin.
+  Future<void> advanceStage() => refreshCase();
 
   void pickNotary(String id) {
-    final u = user;
+    // Fitur notaris belum terhubung server; pilihan hanya tersimpan lokal.
     final c = activeCase;
-    if (u == null || c == null) return;
+    if (c == null) return;
     c.notaryId = id;
-    _notify(
-      u.id,
-      'Notaris dipilih',
-      '${notaryById(id)?.nama ?? 'Notaris'} kini menangani pengajuan ${c.ref}.',
-    );
     notifyListeners();
   }
 
@@ -307,79 +306,50 @@ class AppStore extends ChangeNotifier {
     return (list.where((d) => d.status != DocStatus.belum).length, list.length);
   }
 
-  /// Simulasi mengunggah dokumen "belum" yang pertama pada checklist.
-  /// Mengembalikan null bila semua dokumen sudah terkirim.
-  DocItem? uploadNextDoc(String jenis) {
+  /// Unggah berkas [filePath] untuk slot dokumen [index] pada pengajuan aktif.
+  /// Mengembalikan pesan kesalahan, atau null bila terkirim.
+  Future<String?> uploadDoc(int index, String filePath) async {
     final u = user;
-    if (u == null) return null;
-    final list = docsFor(jenis);
-    for (final d in list) {
-      if (d.status == DocStatus.belum) {
-        _periksa(u.id, d, ditolak: _ditolakSekali.contains(d.nama));
-        notifyListeners();
-        return d;
-      }
+    final c = activeCase;
+    if (u == null || c == null) return null;
+    final docs = docsFor(c.jenis);
+    if (index < 0 || index >= docs.length) return null;
+    final doc = docs[index];
+    if (doc.status == DocStatus.lolos) return 'dokumen ini sudah lolos verifikasi';
+    try {
+      await api.uploadDoc(caseId: c.id, docId: doc.id, filePath: filePath);
+      await refreshCase();
+      return null;
+    } on ApiError catch (e) {
+      return e.message;
     }
-    return null;
   }
-
-  /// Mengirim ulang dokumen yang ditolak. Kali ini lolos.
-  void retryDoc(String jenis, int index) {
-    final u = user;
-    if (u == null) return;
-    _periksa(u.id, docsFor(jenis)[index], ditolak: false);
-    notifyListeners();
-  }
-
-  /// Simulasi pemeriksaan admin: hasil keluar empat detik setelah dikirim.
-  void _periksa(String ownerId, DocItem d, {required bool ditolak}) {
-    d.status = DocStatus.menunggu;
-    final berkas =
-        '${_slug(d.nama)}-${DateTime.now().millisecondsSinceEpoch % 10000}.jpg';
-    d.berkas = berkas;
-    d.catatan = null;
-    _notify(ownerId, 'Dokumen diterima admin', '${d.nama} sedang diperiksa.');
-    Timer(const Duration(seconds: 4), () {
-      if (ditolak) {
-        d.status = DocStatus.ditolak;
-        d.catatan = catatanDitolak;
-        _notify(ownerId, 'Dokumen ditolak: ${d.nama}', catatanDitolak);
-      } else {
-        d.status = DocStatus.lolos;
-        _notify(
-          ownerId,
-          'Dokumen lolos verifikasi',
-          '${d.nama} dinyatakan sah oleh admin.',
-        );
-      }
-      notifyListeners();
-    });
-  }
-
-  String _slug(String teks) => teks
-      .toLowerCase()
-      .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
-      .replaceAll(RegExp(r'^-|-$'), '');
 
   // Notifikasi
 
   void markNotifRead(String id) {
     for (final n in notifications) {
-      if (n.id == id) n.dibaca = true;
+      if (n.id == id) {
+        n.dibaca = true;
+        api.markNotifRead(id);
+      }
     }
     notifyListeners();
   }
 
   void markAllRead() {
     for (final n in notifications) {
-      n.dibaca = true;
+      if (!n.dibaca) {
+        n.dibaca = true;
+        api.markNotifRead(n.id);
+      }
     }
     notifyListeners();
   }
 
   // Profil
 
-  void updateProfile({
+  Future<String?> updateProfile({
     String? nama,
     String? email,
     String? hp,
@@ -387,17 +357,45 @@ class AppStore extends ChangeNotifier {
     String? pekerjaan,
     int? penghasilan,
     int? pengeluaran,
-  }) {
+  }) async {
+    final u = user;
+    if (u == null) return null;
+    try {
+      await api.updateProfile(
+        nama: nama ?? u.nama,
+        email: email ?? u.email,
+        hp: hp ?? u.hp,
+        alamat: alamat ?? u.alamat,
+        pekerjaan: pekerjaan ?? u.pekerjaan,
+        penghasilan: penghasilan ?? u.penghasilan,
+        pengeluaran: pengeluaran ?? u.pengeluaran,
+      );
+    } on ApiError catch (e) {
+      return e.message;
+    }
+    await _muatUlangProfil();
+    return null;
+  }
+
+  Future<void> _muatUlangProfil() async {
     final u = user;
     if (u == null) return;
-    if (nama != null && nama.trim().isNotEmpty) u.nama = nama.trim();
-    if (email != null && email.trim().isNotEmpty) u.email = email.trim();
-    if (hp != null && hp.trim().isNotEmpty) u.hp = hp.trim();
-    if (alamat != null) u.alamat = alamat.trim();
-    if (pekerjaan != null) u.pekerjaan = pekerjaan.trim();
-    if (penghasilan != null) u.penghasilan = penghasilan;
-    if (pengeluaran != null) u.pengeluaran = pengeluaran;
-    notifyListeners();
+    try {
+      final p = await api.profile();
+      // salin ke objek sesi yang sama supaya layar yang memegang referensi
+      // lama tetap membaca nilai terbaru
+      u.nama = p.nama;
+      u.email = p.email;
+      u.hp = p.hp;
+      u.alamat = p.alamat;
+      u.pekerjaan = p.pekerjaan;
+      u.penghasilan = p.penghasilan;
+      u.pengeluaran = p.pengeluaran;
+      u.verified = verifStatus == 'lolos';
+      notifyListeners();
+    } on ApiError {
+      // biarkan nilai lama
+    }
   }
 
   // Kalkulator
@@ -420,159 +418,196 @@ class AppStore extends ChangeNotifier {
 
   // Admin
 
-  void verifyUser(String id) {
-    for (final u in users) {
-      if (u.id == id) {
-        u.verified = true;
-        u.verifying = false;
-        _notify(
-          u.id,
-          'Identitas terverifikasi',
-          'Akunmu kini berstatus terverifikasi e-KTP.',
-        );
+  /// Tarik daftar nasabah dan jumlah pengajuan aktif untuk dashboard admin.
+  Future<void> adminRefresh() async {
+    try {
+      final hasil = await Future.wait([
+        api.adminUsers(),
+        api.adminActiveCases(),
+        api.adminVerifications(),
+      ]);
+      final users = hasil[0] as List<UserProfile>;
+      final verifs = hasil[2] as List<({String id, String email, String status})>;
+      for (final u in users) {
+        final v = verifs.where((v) => v.email == u.email).toList();
+        if (v.isEmpty) {
+          u.verified = false;
+          u.verifying = false;
+        } else {
+          final terbaru = v.first.status;
+          u.verified = terbaru == 'lolos';
+          u.verifying = terbaru == 'menunggu';
+        }
       }
+      _nasabah = users;
+      _pengajuanAktifServer = hasil[1] as int;
+      notifyListeners();
+    } on ApiError {
+      // biarkan data sebelumnya
     }
-    notifyListeners();
   }
 
-  void updateUser(
+  /// Setujui verifikasi identitas milik [userId].
+  Future<void> verifyUser(String userId) async {
+    final u = _nasabah.where((n) => n.id == userId).toList();
+    if (u.isEmpty) return;
+    try {
+      final verifs = await api.adminVerifications();
+      final milik = verifs.where((v) => v.email == u.first.email).toList();
+      if (milik.isEmpty) return;
+      await api.adminDecideVerification(milik.first.id, status: 'lolos');
+      await adminRefresh();
+    } on ApiError {
+      // biarkan
+    }
+  }
+
+  Future<void> updateUser(
     String id, {
     required String nama,
     required String email,
     required String hp,
-  }) {
-    for (final u in users) {
-      if (u.id == id) {
-        if (nama.trim().isNotEmpty) u.nama = nama.trim();
-        if (email.trim().isNotEmpty) u.email = email.trim();
-        if (hp.trim().isNotEmpty) u.hp = hp.trim();
-      }
+  }) async {
+    try {
+      await api.adminEditUser(id, nama: nama, email: email, hp: hp);
+      await adminRefresh();
+    } on ApiError {
+      // biarkan
     }
-    notifyListeners();
   }
 
-  /// Akun admin tidak bisa dihapus.
-  void deleteUser(String id) {
-    users.removeWhere((u) => u.id == id && !u.isAdmin);
-    _spaces.remove(id);
-    notifyListeners();
-  }
-
-  String addBank({required String nama, required String alamat}) {
-    final id = _nextId('b');
-    banks.add(
-      Bank(id: id, nama: nama.trim(), alamat: alamat.trim(), produk: []),
-    );
-    notifyListeners();
-    return id;
-  }
-
-  void updateBank(String id, {required String nama, required String alamat}) {
-    for (final b in banks) {
-      if (b.id == id) {
-        b.nama = nama.trim();
-        b.alamat = alamat.trim();
-      }
+  /// Akun admin tidak bisa dihapus (server menolak).
+  Future<void> deleteUser(String id) async {
+    try {
+      await api.adminDeleteUser(id);
+      await adminRefresh();
+    } on ApiError {
+      // biarkan
     }
-    notifyListeners();
   }
 
-  void deleteBank(String id) {
-    banks.removeWhere((b) => b.id == id);
-    notifyListeners();
+  Future<void> addBank({required String nama, required String alamat}) async {
+    try {
+      await api.adminAddBank(nama: nama, alamat: alamat);
+      await _muatBank();
+    } on ApiError {
+      // biarkan
+    }
+  }
+
+  Future<void> updateBank(String id, {required String nama, required String alamat}) async {
+    try {
+      await api.adminUpdateBank(id, nama: nama, alamat: alamat);
+      await _muatBank();
+    } on ApiError {
+      // biarkan
+    }
+  }
+
+  Future<void> deleteBank(String id) async {
+    try {
+      await api.adminDeleteBank(id);
+      await _muatBank();
+    } on ApiError {
+      // biarkan
+    }
   }
 
   /// Menyimpan produk. [productId] null berarti produk baru.
-  void saveProduct(
+  Future<void> saveProduct(
     String bankId, {
     String? productId,
     required String nama,
     required double bunga,
     required int tenorMax,
-  }) {
-    for (final b in banks) {
-      if (b.id != bankId) continue;
-      if (productId == null) {
-        b.produk.add(
-          BankProduct(
-            id: _nextId('p'),
-            nama: nama.trim(),
-            bunga: bunga,
-            tenorMax: tenorMax,
-          ),
-        );
-      } else {
-        for (final p in b.produk) {
-          if (p.id == productId) {
-            p.nama = nama.trim();
-            p.bunga = bunga;
-            p.tenorMax = tenorMax;
-          }
-        }
-      }
+  }) async {
+    try {
+      await api.adminSaveProduct(
+        bankId,
+        productId: productId,
+        nama: nama,
+        bunga: bunga,
+        tenorMax: tenorMax,
+      );
+      await _muatBank();
+    } on ApiError {
+      // biarkan
     }
-    notifyListeners();
   }
 
-  void deleteProduct(String bankId, String productId) {
-    for (final b in banks) {
-      if (b.id == bankId) b.produk.removeWhere((p) => p.id == productId);
+  Future<void> deleteProduct(String bankId, String productId) async {
+    try {
+      await api.adminDeleteProduct(bankId, productId);
+      await _muatBank();
+    } on ApiError {
+      // biarkan
     }
-    notifyListeners();
   }
 
-  /// Menyimpan berita. [id] null berarti berita baru, diletakkan paling atas.
-  void saveNews({
+  Future<void> _muatBank() async {
+    try {
+      final b = await api.loadBanks();
+      banks
+        ..clear()
+        ..addAll(b);
+      notifyListeners();
+    } on ApiError {
+      // biarkan
+    }
+  }
+
+  /// Menyimpan berita. [id] null berarti berita baru.
+  Future<void> saveNews({
     String? id,
     required String judul,
     required String ringkas,
     required List<String> isi,
-  }) {
-    if (id == null) {
-      news.insert(
-        0,
-        NewsItem(
-          id: _nextId('n'),
-          tanggal: tanggalPanjang(DateTime.now()),
-          judul: judul.trim(),
-          ringkas: ringkas.trim(),
-          isi: isi,
-        ),
+  }) async {
+    try {
+      await api.adminSaveNews(
+        id: id,
+        judul: judul,
+        ringkas: ringkas,
+        isi: isi,
       );
-    } else {
-      for (final n in news) {
-        if (n.id == id) {
-          n.judul = judul.trim();
-          n.ringkas = ringkas.trim();
-          n.isi = isi;
-        }
-      }
+      await _muatBerita();
+    } on ApiError {
+      // biarkan
     }
-    notifyListeners();
   }
 
-  void deleteNews(String id) {
-    news.removeWhere((n) => n.id == id);
-    notifyListeners();
+  Future<void> deleteNews(String id) async {
+    try {
+      await api.adminDeleteNews(id);
+      await _muatBerita();
+    } on ApiError {
+      // biarkan
+    }
   }
 
-  // Data bawaan
+  Future<void> _muatBerita() async {
+    try {
+      final home = await api.loadHome();
+      news
+        ..clear()
+        ..addAll(home.news);
+      notifyListeners();
+    } on ApiError {
+      // biarkan
+    }
+  }
 
-  /// Isi awal: satu akun admin, lalu data master contoh (bank, berita,
-  /// notaris beserta ulasannya, dan kamus).
-  void _seed() {
-    users.add(
-      UserProfile(
-        id: 'adm',
-        nama: 'Admin E-KPR',
-        email: 'admin@ekpr.id',
-        hp: '0811-0000-0000',
-        password: 'admin123',
-        isAdmin: true,
-        verified: true,
-      ),
-    );
+  /// Keputusan admin atas satu dispute.
+  Future<void> adminDecideDispute(
+    String id, {
+    required String status,
+    required String adminNote,
+  }) =>
+      api.adminDecideDispute(id, status: status, adminNote: adminNote);
 
+  /// Isi awal sebelum server merespons, dan fallback saat offline: bank,
+  /// berita, notaris (fitur belum ke server), dan kamus.
+  void _seedKonten() {
     banks.addAll([
       Bank(
         id: 'b1',

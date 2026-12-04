@@ -13,38 +13,49 @@ class ForgotScreen extends StatefulWidget {
 }
 
 class _ForgotScreenState extends State<ForgotScreen> {
-  final _hp = TextEditingController();
-  final _otp = TextEditingController();
+  final _email = TextEditingController();
+  final _token = TextEditingController();
   final _sandiBaru = TextEditingController();
-  bool _hpDitemukan = false;
+  bool _emailDikirim = false;
+  bool _memproses = false;
   String? _error;
 
   @override
   void dispose() {
-    for (final c in [_hp, _otp, _sandiBaru]) {
+    for (final c in [_email, _token, _sandiBaru]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  void _periksaHp() {
+  Future<void> _mintaToken() async {
     setState(() {
       _error = null;
-      if (store.isHpRegistered(_hp.text)) {
-        _hpDitemukan = true;
-      } else {
-        _error = 'Nomor HP tidak ditemukan.';
-      }
+      _memproses = true;
+    });
+    final hasil = await store.requestReset(_email.text);
+    if (!mounted) return;
+    setState(() {
+      _memproses = false;
+      _emailDikirim = true;
+      // server mode dev mengembalikan token langsung; deployment sungguhan
+      // mengirim lewat email sehingga kolom token diisi manual
+      _token.text = hasil ?? '';
+      if (hasil == null) _error = hasil;
     });
   }
 
-  void _simpan() {
-    final error = store.resetPassword(
-      hp: _hp.text,
-      code: _otp.text.trim(),
+  Future<void> _simpan() async {
+    setState(() {
+      _error = null;
+      _memproses = true;
+    });
+    final error = await store.resetPassword(
+      token: _token.text.trim(),
       baru: _sandiBaru.text,
     );
     if (!mounted) return;
+    setState(() => _memproses = false);
     if (error != null) {
       setState(() => _error = error);
       return;
@@ -65,29 +76,29 @@ class _ForgotScreenState extends State<ForgotScreen> {
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         children: [
           const Text(
-            'Masukkan nomor HP terdaftar, lalu kode OTP demo 123456 dan kata sandi barumu.',
+            'Masukkan email terdaftar untuk minta token reset, lalu isi token '
+            'beserta kata sandi barumu.',
             style: TextStyle(fontSize: 12.5, color: Ek.ink2, height: 1.55),
           ),
           const SizedBox(height: 16),
           LabeledField(
-            label: 'Nomor HP terdaftar',
-            controller: _hp,
-            hint: '08xx-xxxx-xxxx',
-            keyboard: TextInputType.phone,
+            label: 'Email terdaftar',
+            controller: _email,
+            hint: 'nama@email.com',
+            keyboard: TextInputType.emailAddress,
           ),
-          if (_hpDitemukan) ...[
+          if (_emailDikirim) ...[
             const SizedBox(height: 14),
             LabeledField(
-              label: 'Kode OTP',
-              controller: _otp,
-              hint: '123456',
-              keyboard: TextInputType.number,
+              label: 'Token reset',
+              controller: _token,
+              hint: 'Tempel token dari server',
             ),
             const SizedBox(height: 14),
             LabeledField(
               label: 'Kata sandi baru',
               controller: _sandiBaru,
-              hint: 'Minimal 6 karakter',
+              hint: 'Minimal 8 karakter',
               obscure: true,
             ),
           ],
@@ -104,8 +115,10 @@ class _ForgotScreenState extends State<ForgotScreen> {
           ],
           const SizedBox(height: 18),
           BigButton(
-            _hpDitemukan ? 'Simpan sandi baru' : 'Lanjut',
-            onTap: _hpDitemukan ? _simpan : _periksaHp,
+            _memproses
+                ? 'Memproses...'
+                : (_emailDikirim ? 'Simpan sandi baru' : 'Lanjut'),
+            onTap: _memproses ? null : (_emailDikirim ? _simpan : _mintaToken),
           ),
         ],
       ),

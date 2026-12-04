@@ -1,11 +1,11 @@
-/// Akun yang bisa masuk ke aplikasi, baik nasabah maupun admin.
+/// Akun yang bisa masuk ke aplikasi, baik nasabah maupun admin. Sandi tidak
+/// pernah disimpan di sisi aplikasi; autentikasi ditangani server lewat JWT.
 class UserProfile {
   UserProfile({
     required this.id,
     required this.nama,
     required this.email,
     required this.hp,
-    required this.password,
     this.isAdmin = false,
     this.verified = false,
     this.pekerjaan = '',
@@ -18,7 +18,6 @@ class UserProfile {
   String nama;
   String email;
   String hp;
-  String password;
   final bool isAdmin;
   bool verified;
   bool verifying = false;
@@ -128,12 +127,17 @@ enum DocStatus { belum, menunggu, lolos, ditolak }
 class DocItem {
   DocItem({
     required this.nama,
+    this.id = '',
     this.status = DocStatus.belum,
     this.berkas,
     this.catatan,
   });
 
   final String nama;
+
+  /// Id slot dokumen di server; kosong untuk checklist yang belum terhubung
+  /// pengajuan.
+  final String id;
   DocStatus status;
 
   /// Nama berkas yang terakhir diunggah.
@@ -163,9 +167,13 @@ class KprCase {
     required this.mulai,
     required this.stageIndex,
     required this.stages,
+    this.id = '',
   });
 
   final String ownerId;
+
+  /// Id pengajuan di server; kosong bila pengajuan belum tersimpan.
+  final String id;
   final String ref;
   final String jenis;
   final String rumah;
@@ -200,6 +208,27 @@ class GlossTerm {
 
   final String istilah;
   final String arti;
+}
+
+/// Komplain dari sudut pandang admin: siapa, soal apa, dan status penanganan.
+class DisputeItem {
+  DisputeItem({
+    required this.id,
+    required this.userNama,
+    required this.caseRef,
+    required this.subjek,
+    required this.isi,
+    required this.status,
+    required this.adminNote,
+  });
+
+  final String id;
+  final String userNama;
+  final String caseRef;
+  final String subjek;
+  final String isi;
+  final String status;
+  final String adminNote;
 }
 
 /// Rekomendasi produk KPR untuk satu kombinasi pinjaman.

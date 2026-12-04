@@ -62,3 +62,19 @@ func (s *Store) SetStatus(ctx context.Context, id int64, in StatusInput) error {
 		WHERE id = $4 AND NOT is_admin`,
 		in.Status, in.Reason, in.Until, id))
 }
+
+// Update changes a customer's identity fields; admin accounts are protected
+// the same way SetStatus protects them.
+func (s *Store) Update(ctx context.Context, id int64, in EditInput) error {
+	return apperr.MapPg(apperr.Affected(s.DB.ExecContext(ctx, `
+		UPDATE users SET nama = $1, email = $2, hp = $3
+		WHERE id = $4 AND NOT is_admin`,
+		in.Nama, in.Email, in.Hp, id)))
+}
+
+// Delete removes a customer; ON DELETE CASCADE takes their cases,
+// verifications, disputes and notifications along.
+func (s *Store) Delete(ctx context.Context, id int64) error {
+	return apperr.Affected(s.DB.ExecContext(ctx,
+		`DELETE FROM users WHERE id = $1 AND NOT is_admin`, id))
+}

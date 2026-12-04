@@ -1,0 +1,6 @@
+# Jangan pernah membawa secret atau artefak lokal ke dalam build context.
+.env
+bin/
+uploads/
+*.exe
+.*

@@ -43,3 +43,29 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# AI tool session state
+.mimosa/
+.zcode/plans/
+
+# skill installer artefacts (agent-local)
+.agents/
+.claude/
+.zcode/skills-bughunter/
+
+# dokumentasi internal, tidak dipublikasikan
+docs/
+
+# Artefak tool lokal — tidak dipublikasikan
+.zcode/
+.agents/
+.claude/
+.cursor/
+.windsurf/
+.codeium/
+.specstory/
+.aider*
+skills-lock.json
+AGENTS.md
+CLAUDE.md
+GEMINI.md

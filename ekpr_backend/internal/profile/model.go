@@ -16,6 +16,7 @@ type Profile struct {
 	Pekerjaan   string `json:"pekerjaan"`
 	Penghasilan int64  `json:"penghasilan"`
 	Pengeluaran int64  `json:"pengeluaran"`
+	Role        string `json:"role"` // "user" | "admin", so the app can route after a session restore
 }
 
 // Income is what the eligibility check needs.
