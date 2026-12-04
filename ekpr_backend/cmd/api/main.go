@@ -10,10 +10,16 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"ekpr-backend/internal/adminuser"
 	"ekpr-backend/internal/bank"
+	"ekpr-backend/internal/category"
+	"ekpr-backend/internal/checklist"
 	"ekpr-backend/internal/content"
+	"ekpr-backend/internal/dispute"
 	"ekpr-backend/internal/home"
 	"ekpr-backend/internal/httpx"
+	"ekpr-backend/internal/profile"
+	"ekpr-backend/internal/simulasi"
 )
 
 func main() {
@@ -36,10 +42,17 @@ func main() {
 
 	bankStore := &bank.Store{DB: db}
 	contentStore := &content.Store{DB: db}
+	profileStore := &profile.Store{DB: db}
 
 	(&bank.Handler{Store: bankStore}).Register(mux)
 	(&content.Handler{Store: contentStore}).Register(mux)
 	(&home.Handler{Content: contentStore, Banks: bankStore}).Register(mux)
+	(&checklist.Handler{Store: &checklist.Store{DB: db}}).Register(mux)
+	(&category.Handler{Store: &category.Store{DB: db}}).Register(mux)
+	(&profile.Handler{Store: profileStore}).Register(mux)
+	(&dispute.Handler{Store: &dispute.Store{DB: db}}).Register(mux)
+	(&adminuser.Handler{Store: &adminuser.Store{DB: db}}).Register(mux)
+	(&simulasi.Handler{Banks: bankStore, Profiles: profileStore}).Register(mux) // replaces the old simulasi line
 
 	// 3. Wrap with middleware (the order is: Logger -> Recover -> CORS -> auth -> routes)
 	var h http.Handler = mux
