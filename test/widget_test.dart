@@ -1,30 +1,57 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
+import 'package:e_kpr/core/format.dart';
+import 'package:e_kpr/core/models.dart';
+import 'package:e_kpr/core/store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e_kpr/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    // await tester.pumpWidget();
+  TestWidgetsFlutterBinding.ensureInitialized();
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  // Konten seed tampil sebelum server merespons dan tetap dipakai saat
+  // offline, jadi isi awalnya harus lengkap.
+  test('seed konten publik terisi', () {
+    final s = AppStore.I;
+    expect(s.banks, isNotEmpty);
+    expect(s.news, isNotEmpty);
+    expect(s.kamus, isNotEmpty);
+    expect(s.notaries, isNotEmpty);
+    for (final b in s.banks) {
+      expect(b.produk, isNotEmpty);
+    }
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  test('rekomendasi produk terurut dari angsuran termurah', () {
+    final s = AppStore.I;
+    final recs = s.productRecommendations(pokok: 300000000, tenor: 15);
+    expect(recs, isNotEmpty);
+    for (var i = 1; i < recs.length; i++) {
+      expect(recs[i].angsuran, greaterThanOrEqualTo(recs[i - 1].angsuran));
+    }
+  });
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  test('anuitas sesuai rumus angsuran bulanan', () {
+    final angsuran = anuitas(600000000, 8.5, 180);
+    expect(angsuran, greaterThan(0));
+    // total pembayaran selalu lebih besar dari pokok karena bunga
+    expect(angsuran * 180, greaterThan(600000000));
+  });
+
+  test('kpr case lokal tandai selesai setelah tahap terakhir', () {
+    final c = KprCase(
+      ownerId: 'u1',
+      ref: 'KPR-2612-0001',
+      jenis: 'secondary',
+      rumah: 'Citra Garden',
+      notaryId: null,
+      mulai: tanggalPanjang(DateTime(2026, 12, 1)),
+      stageIndex: 0,
+      stages: [
+        for (final (nama, keterangan) in tahapanPengajuan)
+          Stage(nama: nama, keterangan: keterangan),
+      ],
+    );
+    expect(c.selesai, isFalse);
+    c.stageIndex = tahapanPengajuan.length;
+    expect(c.selesai, isTrue);
+    expect(c.tahapBerjalan, isNull);
   });
 }

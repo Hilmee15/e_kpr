@@ -28,18 +28,25 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     super.dispose();
   }
 
-  void _simpan() {
+  Future<void> _simpan() async {
     final nama = _nama.text.trim();
     if (nama.length < 3) {
       setState(() => _errNama = 'Nama minimal 3 karakter.');
       return;
     }
-    store.updateProfile(
+    final error = await store.updateProfile(
       nama: nama,
       email: _email.text,
       hp: _hp.text,
       alamat: _alamat.text,
     );
+    if (!mounted) return;
+    if (error != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
     Navigator.of(context).pop();
   }
 
@@ -111,12 +118,19 @@ class _WorkEditScreenState extends State<WorkEditScreen> {
     super.dispose();
   }
 
-  void _simpan() {
-    store.updateProfile(
+  Future<void> _simpan() async {
+    final error = await store.updateProfile(
       pekerjaan: _pekerjaan.text,
       penghasilan: int.tryParse(hanyaAngka(_penghasilan.text)) ?? 0,
       pengeluaran: int.tryParse(hanyaAngka(_pengeluaran.text)) ?? 0,
     );
+    if (!mounted) return;
+    if (error != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
     Navigator.of(context).pop();
   }
 
@@ -128,7 +142,7 @@ class _WorkEditScreenState extends State<WorkEditScreen> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           const Text(
-            'Data ini dipakai untuk cek kelayakan. Saat ini hanya tersimpan di perangkat.',
+            'Data ini dipakai untuk cek kelayakan dan tersimpan di server.',
             style: TextStyle(fontSize: 12, color: Ek.ink2, height: 1.55),
           ),
           const SizedBox(height: 16),

@@ -25,6 +25,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _errEmail;
   String? _errHp;
   String? _errSandi;
+  bool _memproses = false;
 
   @override
   void dispose() {
@@ -34,7 +35,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  void _daftar() {
+  Future<void> _daftar() async {
     final errNama = _nama.text.trim().length < 3
         ? 'Nama minimal 3 karakter.'
         : null;
@@ -47,32 +48,41 @@ class _RegisterScreenState extends State<RegisterScreen> {
         : 'Gunakan format 08xx, 10 sampai 13 digit.';
     final errSandi = _sandi.text.length < 6 ? 'Minimal 6 karakter.' : null;
 
-    String? duplikat;
-    if (errNama == null &&
-        errEmail == null &&
-        errHp == null &&
-        errSandi == null) {
-      duplikat = store.register(
-        nama: _nama.text,
-        email: _email.text,
-        hp: _hp.text,
-        password: _sandi.text,
-      );
-    }
-    if (!mounted) return;
-    setState(() {
-      _errNama = errNama;
-      _errEmail =
-          errEmail ?? (duplikat?.startsWith('Email') == true ? duplikat : null);
-      _errHp =
-          errHp ?? (duplikat?.startsWith('Nomor') == true ? duplikat : null);
-      _errSandi = errSandi;
-    });
-    if (duplikat != null ||
-        errNama != null ||
+    if (errNama != null ||
         errEmail != null ||
         errHp != null ||
         errSandi != null) {
+      setState(() {
+        _errNama = errNama;
+        _errEmail = errEmail;
+        _errHp = errHp;
+        _errSandi = errSandi;
+      });
+      return;
+    }
+    setState(() {
+      _errNama = _errEmail = _errHp = _errSandi = null;
+      _memproses = true;
+    });
+    final serverError = await store.register(
+      nama: _nama.text,
+      email: _email.text,
+      hp: _hp.text,
+      password: _sandi.text,
+    );
+    if (!mounted) return;
+    setState(() => _memproses = false);
+    if (serverError != null) {
+      setState(() {
+        // pesan duplikat ditaruh di kolom terkait, sisanya di kolom email
+        _errEmail = serverError.toLowerCase().contains('email')
+            ? serverError
+            : null;
+        _errHp = serverError.toLowerCase().contains('nomor')
+            ? serverError
+            : null;
+        if (_errEmail == null && _errHp == null) _errEmail = serverError;
+      });
       return;
     }
     Navigator.of(context).pushAndRemoveUntil(
@@ -119,7 +129,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
             error: _errSandi,
           ),
           const SizedBox(height: 20),
-          BigButton('Daftar', onTap: _daftar),
+          BigButton(
+            _memproses ? 'Memproses...' : 'Daftar',
+            onTap: _memproses ? null : _daftar,
+          ),
           const SizedBox(height: 12),
           const Text(
             'Data yang kamu isi dipakai untuk pengajuan KPR di aplikasi ini.',

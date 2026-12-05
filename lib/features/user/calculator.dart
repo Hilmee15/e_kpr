@@ -6,7 +6,9 @@ import '../../core/theme.dart';
 import '../../widgets/common.dart';
 
 /// Kalkulator KPR: angsuran bulanan, rincian biaya di awal, penghasilan yang
-/// dibutuhkan, dan rekomendasi produk bank untuk kombinasi yang dipilih.
+/// dibutuhkan, dan rekomendasi produk bank untuk kombinasi yang diisi.
+/// Semua masukan bebas diisi karena harga, DP, tenor, dan bunga tiap orang
+/// berbeda; hasil dihitung ulang seketika saat mengetik.
 class CalculatorScreen extends StatefulWidget {
   const CalculatorScreen({super.key, this.initialBunga});
 
@@ -18,31 +20,97 @@ class CalculatorScreen extends StatefulWidget {
 }
 
 class _CalculatorScreenState extends State<CalculatorScreen> {
-  static const _harga = <(int, String)>[
-    (500000000, '500 jt'),
-    (750000000, '750 jt'),
-    (1000000000, '1 M'),
-    (1500000000, '1,5 M'),
-  ];
-  static const _dp = [
-    (10, '10%'),
-    (15, '15%'),
-    (20, '20%'),
-    (25, '25%'),
-    (30, '30%'),
-  ];
-  static const _tenor = [(10, '10 thn'), (15, '15 thn'), (20, '20 thn')];
-  static const _bunga = [(7.5, '7,5%'), (8.5, '8,5%'), (9.5, '9,5%')];
-
   /// Asumsi biaya di awal, mengikuti catatan fitur: BPHTB 5% dari harga
   /// rumah, fee notaris 1%, provisi bank 1% dari pokok, PNBP balik nama
   /// Rp 250 ribu.
   static const _pnbp = 250000;
 
+  late final _hargaCtrl = TextEditingController(text: ribuan('750000000'));
+  final _dpCtrl = TextEditingController(text: '20');
+  final _tenorCtrl = TextEditingController(text: '15');
+  late final _bungaCtrl = TextEditingController(
+    text: '${widget.initialBunga ?? 8.5}'.replaceAll('.', ','),
+  );
+
+  // Nilai efektif terakhir yang valid; dipakai menghitung hasil selagi
+  // pemakai mengetik, sehingga layar tidak pernah kosong.
   int _hargaDipilih = 750000000;
   int _dpDipilih = 20;
   int _tenorDipilih = 15;
   late double _bungaDipilih = widget.initialBunga ?? 8.5;
+
+  String? _errHarga;
+  String? _errDp;
+  String? _errTenor;
+  String? _errBunga;
+
+  @override
+  void dispose() {
+    for (final c in [_hargaCtrl, _dpCtrl, _tenorCtrl, _bungaCtrl]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _ubahHarga(String teks) {
+    final digits = hanyaAngka(teks);
+    final berformat = ribuan(digits);
+    if (berformat != teks) {
+      _hargaCtrl.value = TextEditingValue(
+        text: berformat,
+        selection: TextSelection.collapsed(offset: berformat.length),
+      );
+    }
+    setState(() {
+      if (digits.isEmpty) {
+        _errHarga = 'Isi harga rumah dulu.';
+        return;
+      }
+      final v = int.tryParse(digits);
+      if (v == null || v < 1 || v > 100000000000) {
+        _errHarga = 'Harga Rp 1 sampai 100 miliar.';
+        return;
+      }
+      _errHarga = null;
+      _hargaDipilih = v;
+    });
+  }
+
+  void _ubahDp(String teks) {
+    final v = int.tryParse(teks);
+    setState(() {
+      if (v == null || v < 0 || v > 90) {
+        _errDp = 'DP 0 sampai 90%.';
+        return;
+      }
+      _errDp = null;
+      _dpDipilih = v;
+    });
+  }
+
+  void _ubahTenor(String teks) {
+    final v = int.tryParse(teks);
+    setState(() {
+      if (v == null || v < 1 || v > 30) {
+        _errTenor = 'Tenor 1 sampai 30 tahun.';
+        return;
+      }
+      _errTenor = null;
+      _tenorDipilih = v;
+    });
+  }
+
+  void _ubahBunga(String teks) {
+    final v = double.tryParse(teks.replaceAll(',', '.'));
+    setState(() {
+      if (v == null || v <= 0 || v > 50) {
+        _errBunga = 'Bunga 0,1 sampai 50%.';
+        return;
+      }
+      _errBunga = null;
+      _bungaDipilih = v;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -58,33 +126,38 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
         children: [
-          _ChipGroup(
+          FieldGroup(
             title: 'Harga rumah',
-            options: _harga,
-            current: _hargaDipilih,
-            format: (v) => fmtJt(v),
-            onPick: (v) => setState(() => _hargaDipilih = v.toInt()),
+            controller: _hargaCtrl,
+            headerValue: fmtJt(_hargaDipilih),
+            error: _errHarga,
+            prefix: 'Rp',
+            onChanged: _ubahHarga,
           ),
-          _ChipGroup(
+          FieldGroup(
             title: 'Uang muka (DP)',
-            options: _dp,
-            current: _dpDipilih,
-            format: (v) => '$v%',
-            onPick: (v) => setState(() => _dpDipilih = v.toInt()),
+            controller: _dpCtrl,
+            headerValue: '$_dpDipilih%',
+            error: _errDp,
+            suffix: '%',
+            onChanged: _ubahDp,
           ),
-          _ChipGroup(
+          FieldGroup(
             title: 'Tenor',
-            options: _tenor,
-            current: _tenorDipilih,
-            format: (v) => '$v thn',
-            onPick: (v) => setState(() => _tenorDipilih = v.toInt()),
+            controller: _tenorCtrl,
+            headerValue: '$_tenorDipilih thn',
+            error: _errTenor,
+            suffix: 'thn',
+            onChanged: _ubahTenor,
           ),
-          _ChipGroup(
+          FieldGroup(
             title: 'Bunga fixed',
-            options: _bunga,
-            current: _bungaDipilih,
-            format: (v) => pctID(v.toDouble()),
-            onPick: (v) => setState(() => _bungaDipilih = v.toDouble()),
+            controller: _bungaCtrl,
+            headerValue: '${pctID(_bungaDipilih)}%',
+            error: _errBunga,
+            suffix: '%',
+            decimal: true,
+            onChanged: _ubahBunga,
           ),
           const SizedBox(height: 8),
           Container(
@@ -214,72 +287,6 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           const SizedBox(height: 6),
           const SampleDataNote(
             'Diurutkan dari angsuran paling ringan. Bunga masih data contoh dan bisa diubah admin.',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ChipGroup extends StatelessWidget {
-  const _ChipGroup({
-    required this.title,
-    required this.options,
-    required this.current,
-    required this.format,
-    required this.onPick,
-  });
-
-  final String title;
-  final List<(num, String)> options;
-  final num current;
-  final String Function(num) format;
-  final ValueChanged<num> onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Text(
-                  title.toUpperCase(),
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8,
-                    color: Ek.ink2,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                format(current),
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: Ek.pinkInk,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final (nilai, label) in options)
-                PillChip(
-                  label: label,
-                  selected: nilai == current,
-                  onTap: () => onPick(nilai),
-                ),
-            ],
           ),
         ],
       ),

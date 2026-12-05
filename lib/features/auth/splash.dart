@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/store.dart';
 import '../../core/theme.dart';
+import '../admin/shell.dart';
+import '../user/shell.dart';
 import 'login.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -14,18 +17,38 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen> {
   Timer? _timer;
+  bool _siap = false;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer(const Duration(milliseconds: 1600), _keLogin);
+    _siapkan();
+    _timer = Timer(const Duration(milliseconds: 1600), _lanjut);
   }
 
-  void _keLogin() {
-    if (!mounted) return;
-    Navigator.of(
-      context,
-    ).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));
+  /// Pulihkan sesi dan tarik data server; timer minimal 1,6 detik tetap
+  /// berjalan supaya layar pembuka tidak berkedip. Kegagalan apa pun tetap
+  /// melanjutkan ke layar berikutnya.
+  Future<void> _siapkan() async {
+    try {
+      await store.boot();
+    } catch (_) {
+      // jangan pernah macet di splash
+    }
+    _siap = true;
+    if (mounted) _lanjut();
+  }
+
+  void _lanjut() {
+    if (!mounted || !_siap) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => store.isAdmin
+            ? const AdminShell()
+            : (store.user != null ? const UserShell() : const LoginScreen()),
+      ),
+      (route) => false,
+    );
   }
 
   @override

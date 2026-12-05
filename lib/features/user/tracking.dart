@@ -49,8 +49,8 @@ class TrackingTab extends StatelessWidget {
       Center(
         child: TextButton.icon(
           onPressed: store.advanceStage,
-          icon: const Icon(Icons.fast_forward_outlined, size: 16),
-          label: const Text('Mode demo: lanjut ke tahap berikutnya'),
+          icon: const Icon(Icons.refresh_outlined, size: 16),
+          label: const Text('Perbarui status dari server'),
         ),
       ),
       const SizedBox(height: 8),

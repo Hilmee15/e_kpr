@@ -28,14 +28,6 @@ typedef _Hasil = ({
 });
 
 class _KelayakanScreenState extends State<KelayakanScreen> {
-  static const _harga = <(int, String)>[
-    (500000000, '500 jt'),
-    (750000000, '750 jt'),
-    (1000000000, '1 M'),
-  ];
-  static const _dp = [(10, '10%'), (15, '15%'), (20, '20%'), (25, '25%')];
-  static const _tenor = [(10, '10 thn'), (15, '15 thn'), (20, '20 thn')];
-
   /// Asumsi perhitungan: bunga tetap, batas rasio aman, dan batas rasio maksimal.
   static const _bunga = 8.5;
   static const _rasioAman = 0.30;
@@ -43,11 +35,19 @@ class _KelayakanScreenState extends State<KelayakanScreen> {
 
   final _penghasilan = TextEditingController();
   final _pengeluaran = TextEditingController();
+  late final _hargaCtrl = TextEditingController(text: ribuan('750000000'));
+  final _dpCtrl = TextEditingController(text: '20');
+  final _tenorCtrl = TextEditingController(text: '15');
+
+  // Nilai efektif terakhir yang valid, sama polanya dengan kalkulator.
   int _hargaDipilih = 750000000;
   int _dpDipilih = 20;
   int _tenorDipilih = 15;
   _Hasil? _hasil;
   bool _penghasilanKosong = false;
+  String? _errHarga;
+  String? _errDp;
+  String? _errTenor;
 
   @override
   void initState() {
@@ -60,9 +60,58 @@ class _KelayakanScreenState extends State<KelayakanScreen> {
 
   @override
   void dispose() {
-    _penghasilan.dispose();
-    _pengeluaran.dispose();
+    for (final c in [_penghasilan, _pengeluaran, _hargaCtrl, _dpCtrl, _tenorCtrl]) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  void _ubahHarga(String teks) {
+    final digits = hanyaAngka(teks);
+    final berformat = ribuan(digits);
+    if (berformat != teks) {
+      _hargaCtrl.value = TextEditingValue(
+        text: berformat,
+        selection: TextSelection.collapsed(offset: berformat.length),
+      );
+    }
+    setState(() {
+      if (digits.isEmpty) {
+        _errHarga = 'Isi harga rumah dulu.';
+        return;
+      }
+      final v = int.tryParse(digits);
+      if (v == null || v < 1 || v > 100000000000) {
+        _errHarga = 'Harga Rp 1 sampai 100 miliar.';
+        return;
+      }
+      _errHarga = null;
+      _hargaDipilih = v;
+    });
+  }
+
+  void _ubahDp(String teks) {
+    final v = int.tryParse(teks);
+    setState(() {
+      if (v == null || v < 0 || v > 90) {
+        _errDp = 'DP 0 sampai 90%.';
+        return;
+      }
+      _errDp = null;
+      _dpDipilih = v;
+    });
+  }
+
+  void _ubahTenor(String teks) {
+    final v = int.tryParse(teks);
+    setState(() {
+      if (v == null || v < 1 || v > 30) {
+        _errTenor = 'Tenor 1 sampai 30 tahun.';
+        return;
+      }
+      _errTenor = null;
+      _tenorDipilih = v;
+    });
   }
 
   /// Persentase DP yang membuat rasio angsuran turun ke sekitar 32%.
@@ -75,10 +124,12 @@ class _KelayakanScreenState extends State<KelayakanScreen> {
 
   void _hitung() {
     final penghasilan = int.tryParse(hanyaAngka(_penghasilan.text)) ?? 0;
-    if (penghasilan <= 0) {
+    final tidakValid =
+        _errHarga != null || _errDp != null || _errTenor != null;
+    if (penghasilan <= 0 || tidakValid) {
       setState(() {
         _hasil = null;
-        _penghasilanKosong = true;
+        _penghasilanKosong = penghasilan <= 0;
       });
       return;
     }
@@ -167,54 +218,32 @@ class _KelayakanScreenState extends State<KelayakanScreen> {
             keyboard: TextInputType.number,
           ),
           const SizedBox(height: 18),
-          _pilihan(
-            'Harga rumah',
-            _harga,
-            _hargaDipilih,
-            (v) => _hargaDipilih = v,
+          FieldGroup(
+            title: 'Harga rumah',
+            controller: _hargaCtrl,
+            headerValue: fmtJt(_hargaDipilih),
+            error: _errHarga,
+            prefix: 'Rp',
+            onChanged: _ubahHarga,
           ),
-          _pilihan('Uang muka (DP)', _dp, _dpDipilih, (v) => _dpDipilih = v),
-          _pilihan('Tenor', _tenor, _tenorDipilih, (v) => _tenorDipilih = v),
+          FieldGroup(
+            title: 'Uang muka (DP)',
+            controller: _dpCtrl,
+            headerValue: '$_dpDipilih%',
+            error: _errDp,
+            suffix: '%',
+            onChanged: _ubahDp,
+          ),
+          FieldGroup(
+            title: 'Tenor',
+            controller: _tenorCtrl,
+            headerValue: '$_tenorDipilih thn',
+            error: _errTenor,
+            suffix: 'thn',
+            onChanged: _ubahTenor,
+          ),
           BigButton('Hitung kelayakan', onTap: _hitung),
           if (hasil != null) ...[const SizedBox(height: 16), _HasilCard(hasil)],
-        ],
-      ),
-    );
-  }
-
-  Widget _pilihan(
-    String judul,
-    List<(int, String)> opsi,
-    int dipilih,
-    void Function(int) onPick,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            judul.toUpperCase(),
-            style: const TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.8,
-              color: Ek.ink2,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final (nilai, label) in opsi)
-                PillChip(
-                  label: label,
-                  selected: nilai == dipilih,
-                  onTap: () => setState(() => onPick(nilai)),
-                ),
-            ],
-          ),
         ],
       ),
     );

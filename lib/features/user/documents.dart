@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../core/models.dart';
 import '../../core/store.dart';
@@ -15,15 +16,37 @@ class DocumentsTab extends StatefulWidget {
 
 class _DocumentsTabState extends State<DocumentsTab> {
   String _jenisDipilih = 'secondary';
+  bool _mengunggah = false;
 
-  void _unggah() {
-    final d = store.uploadNextDoc(jenisAktif);
-    if (!mounted || d == null) return;
+  /// Pilih foto lalu kirim ke slot dokumen [index] pada pengajuan aktif.
+  Future<void> _unggahSlot(int index) async {
+    if (store.activeCase == null || _mengunggah) return;
+    final foto = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1600,
+      imageQuality: 85,
+    );
+    if (foto == null || !mounted) return;
+    setState(() => _mengunggah = true);
+    final error = await store.uploadDoc(index, foto.path);
+    if (!mounted) return;
+    setState(() => _mengunggah = false);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('"${d.nama}" dikirim, menunggu pemeriksaan admin.'),
+        content: Text(
+          error ??
+              'Berkas terkirim, menunggu pemeriksaan admin.',
+        ),
       ),
     );
+  }
+
+  /// Kirim ke slot "belum" pertama, dipakai tombol unggah utama.
+  Future<void> _unggah() async {
+    final docs = store.docsFor(jenisAktif);
+    final sisa = docs.indexWhere((d) => d.status == DocStatus.belum);
+    if (sisa < 0) return;
+    await _unggahSlot(sisa);
   }
 
   /// Jenis KPR pengajuan yang berjalan. Tanpa pengajuan, pemakai bebas melihat
@@ -104,7 +127,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                       _DocRow(
                         doc: d,
                         nomor: i + 1,
-                        onFotoUlang: () => store.retryDoc(jenis, i),
+                        onFotoUlang: () => _unggahSlot(i),
                       ),
                       if (i != docs.length - 1) const Divider(),
                     ],
@@ -112,10 +135,13 @@ class _DocumentsTabState extends State<DocumentsTab> {
                 ),
               ),
               const SizedBox(height: 14),
-              BigButton('Foto & unggah dokumen', onTap: _unggah),
+              BigButton(
+                _mengunggah ? 'Mengunggah...' : 'Foto & unggah dokumen',
+                onTap: _mengunggah ? null : _unggah,
+              ),
               const SizedBox(height: 8),
               const Text(
-                'Simulasi: hasil pemeriksaan admin keluar empat detik setelah dokumen dikirim.',
+                'Hasil pemeriksaan admin dikirim ke notifikasi, biasanya 1x24 jam.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 10.5, color: Ek.ink2, height: 1.5),
               ),

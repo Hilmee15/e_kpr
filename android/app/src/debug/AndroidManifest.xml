@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Cleartext ke server dev lokal saja; build release tetap tidak
+         mengizinkan plaintext karena override ini hanya ada di src/debug. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

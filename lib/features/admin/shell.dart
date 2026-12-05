@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../auth/login.dart';
 import 'banks.dart';
+import 'disputes.dart';
 import 'news.dart';
 import 'users.dart';
 
@@ -33,6 +34,7 @@ class _AdminShellState extends State<AdminShell> {
     (judul: 'Kelola User', ikon: Icons.people_outline),
     (judul: 'Kelola Bank', ikon: Icons.account_balance_outlined),
     (judul: 'Kelola Berita', ikon: Icons.newspaper_outlined),
+    (judul: 'Kelola Komplain', ikon: Icons.support_agent_outlined),
   ];
 
   final _kunciScaffold = GlobalKey<ScaffoldState>();
@@ -41,6 +43,7 @@ class _AdminShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
+    store.adminRefresh();
     if (widget.bukaDrawerSaatMulai) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _kunciScaffold.currentState?.openDrawer();
@@ -151,6 +154,7 @@ class _AdminShellState extends State<AdminShell> {
             AdminUsersPage(),
             AdminBanksPage(),
             AdminNewsPage(),
+            AdminDisputesPage(),
           ],
         ),
       ),
@@ -278,9 +282,10 @@ class _Antrean extends StatelessWidget {
         const SizedBox(width: 8),
         ActionPill(
           'Verifikasi',
-          onTap: () {
-            store.verifyUser(user.id);
-            ScaffoldMessenger.of(context).showSnackBar(
+          onTap: () async {
+            final pesan = ScaffoldMessenger.of(context);
+            await store.verifyUser(user.id);
+            pesan.showSnackBar(
               SnackBar(content: Text('${user.nama} diverifikasi.')),
             );
           },

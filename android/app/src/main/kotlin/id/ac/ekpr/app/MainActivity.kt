@@ -1,4 +1,4 @@
-package com.example.e_kpr
+package id.ac.ekpr.app
 
 import io.flutter.embedding.android.FlutterActivity
 
